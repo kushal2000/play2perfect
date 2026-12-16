@@ -7,7 +7,7 @@
 #   * `robot` — selects robots.FLEXIV_WUJI_RIGHT_HUMAN_LIKE (gains, palm/fingertip bodies, joint order)
 #   * `action_space` — 27 (7 arm + 20 hand) instead of 29; PlayEnv recomputes it from the robot
 #   * `assets.robot_urdf`, `assets.table_urdf`, `reset.table_*`, `reset.target_volume_*`,
-#     `reset.use_goal_table_clearance` — the real setup's robot and table
+#     `reset.goal_max_reach_m` (no limit) — the real setup's robot and table
 #   * `reward.fingertip_distance_from_pad` — measured from the fingertip pads
 robot: flexiv_wuji_right_human_like
 
@@ -143,6 +143,7 @@ reset:
   target_volume_region_scale: 1.0
   use_goal_table_clearance: true    # goal object kept goal_table_clearance_m above the table top
   goal_table_clearance_m: 0.01
+  goal_max_reach_m: 0.0             # no reach limit
 
 # -----------------------------------------------------------------------------
 # 7) termination — end-of-episode conditions + tolerance curriculum

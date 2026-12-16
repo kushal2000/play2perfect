@@ -123,8 +123,10 @@ reset:
   target_volume_mins: [-0.35, -0.2, 0.6]
   target_volume_maxs: [0.35, 0.2, 0.95]
   target_volume_region_scale: 1.0
-  use_goal_table_clearance: false   # off: goals may intersect the table
+  use_goal_table_clearance: true    # goal object kept goal_table_clearance_m above the table top
   goal_table_clearance_m: 0.01
+  goal_max_reach_m: 1.15            # goals farther than this from goal_reach_center are redrawn
+  goal_reach_center: [0.0, 0.8, 0.36]   # iiwa joint 2 (robot base at (0, 0.8, 0))
 
 # -----------------------------------------------------------------------------
 # 7) termination — end-of-episode conditions + tolerance curriculum
