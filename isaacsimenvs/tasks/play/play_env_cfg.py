@@ -395,6 +395,10 @@ class ResetCfg:
     # (utils/goal_table_clearance.py). Off leaves goals where the sampler puts them.
     use_goal_table_clearance: bool = False
     goal_table_clearance_m: float = 0.01
+    # When > 0, goals farther than this from goal_reach_center (env coordinates, the arm's shoulder)
+    # are redrawn, so the arm can get to them. Measured after the table clearance. 0 = no limit.
+    goal_max_reach_m: float = 0.0
+    goal_reach_center: tuple[float, float, float] = (0.0, 0.8, 0.36)
 
     # Debug only — when set, every reset writes this exact env-local pose
     # to GoalViz instead of sampling. Format: (x, y, z, qw, qx, qy, qz).

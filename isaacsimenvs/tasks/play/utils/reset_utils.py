@@ -14,6 +14,10 @@ from .goal_sampling import sample_absolute_goal_pose, sample_delta_goal_pose
 from .goal_table_clearance import min_goal_z
 from .obs_utils import KEYPOINT_CORNERS, NUM_FINGERTIPS
 
+#: Redraws per goal before keeping one beyond reset.goal_max_reach_m.
+GOAL_REACH_MAX_REDRAWS = 20
+
+
 def allocate_state_buffers(env) -> None:
     """Populate every per-env buffer + index cache used by the hooks.
 
@@ -305,6 +309,47 @@ def _reset_object_pose(env, env_ids: torch.Tensor) -> None:
     env._object_init_z[env_ids] = pos_local[:, 2]
 
 
+def _sample_goal_pose(env, env_ids: torch.Tensor, mode: str) -> tuple[torch.Tensor, torch.Tensor]:
+    """Draw one goal per env (env-local position, wxyz quat), raised clear of the table if configured."""
+    cfg = env.cfg.reset
+    if mode == "delta":
+        prev_pos_local = env.goal_viz.data.root_pos_w[env_ids] - env.scene.env_origins[env_ids]
+        prev_quat = env.goal_viz.data.root_quat_w[env_ids]
+        new_pos_local, new_quat = sample_delta_goal_pose(
+            prev_pos=prev_pos_local,
+            prev_quat_wxyz=prev_quat,
+            delta_distance=cfg.delta_goal_distance,
+            delta_rotation_degrees=cfg.delta_rotation_degrees,
+            mins=cfg.target_volume_mins,
+            maxs=cfg.target_volume_maxs,
+            scale=cfg.target_volume_region_scale,
+        )
+    elif mode == "absolute":
+        new_pos_local, new_quat = sample_absolute_goal_pose(
+            mins=cfg.target_volume_mins,
+            maxs=cfg.target_volume_maxs,
+            scale=cfg.target_volume_region_scale,
+            n_envs=env_ids.numel(),
+            device=env.device,
+        )
+    else:
+        raise ValueError(f"unknown goal sampling mode: {mode}")
+
+    if cfg.use_goal_table_clearance:
+        # Lift the goal off the table: how far the object reaches below its origin depends on the
+        # goal orientation (_reset_table_pose has already set this reset's table height).
+        floor_z = min_goal_z(
+            new_quat,
+            env._object_collision_corners[env_ids],
+            env._table_z_per_env[env_ids] + env._table_half_height,
+            cfg.goal_table_clearance_m,
+        )
+        new_pos_local = new_pos_local.clone()
+        new_pos_local[:, 2] = torch.maximum(new_pos_local[:, 2], floor_z)
+
+    return new_pos_local, new_quat
+
+
 def _reset_goal_pose(env, env_ids: torch.Tensor, mode: str) -> None:
     """Resample the goal pose and write it to GoalViz."""
     cfg = env.cfg.reset
@@ -346,40 +391,14 @@ def _reset_goal_pose(env, env_ids: torch.Tensor, mode: str) -> None:
         env.goal_viz.write_root_pose_to_sim(pose, env_ids=env_ids)
         return
 
-    if mode == "delta":
-        prev_pos_local = env.goal_viz.data.root_pos_w[env_ids] - env_origins
-        prev_quat = env.goal_viz.data.root_quat_w[env_ids]
-        new_pos_local, new_quat = sample_delta_goal_pose(
-            prev_pos=prev_pos_local,
-            prev_quat_wxyz=prev_quat,
-            delta_distance=cfg.delta_goal_distance,
-            delta_rotation_degrees=cfg.delta_rotation_degrees,
-            mins=cfg.target_volume_mins,
-            maxs=cfg.target_volume_maxs,
-            scale=cfg.target_volume_region_scale,
-        )
-    elif mode == "absolute":
-        new_pos_local, new_quat = sample_absolute_goal_pose(
-            mins=cfg.target_volume_mins,
-            maxs=cfg.target_volume_maxs,
-            scale=cfg.target_volume_region_scale,
-            n_envs=n,
-            device=env.device,
-        )
-    else:
-        raise ValueError(f"unknown goal sampling mode: {mode}")
-
-    if cfg.use_goal_table_clearance:
-        # Lift the goal off the table: how far the object reaches below its origin depends on the
-        # goal orientation (_reset_table_pose has already set this reset's table height).
-        floor_z = min_goal_z(
-            new_quat,
-            env._object_collision_corners[env_ids],
-            env._table_z_per_env[env_ids] + env._table_half_height,
-            cfg.goal_table_clearance_m,
-        )
-        new_pos_local = new_pos_local.clone()
-        new_pos_local[:, 2] = torch.maximum(new_pos_local[:, 2], floor_z)
+    new_pos_local, new_quat = _sample_goal_pose(env, env_ids, mode)
+    if cfg.goal_max_reach_m > 0.0:
+        center = torch.as_tensor(cfg.goal_reach_center, device=env.device, dtype=torch.float32)
+        for _ in range(GOAL_REACH_MAX_REDRAWS):
+            far = (new_pos_local - center).norm(dim=-1) > cfg.goal_max_reach_m
+            if not far.any():
+                break
+            new_pos_local[far], new_quat[far] = _sample_goal_pose(env, env_ids[far], mode)
 
     pose = torch.cat([new_pos_local + env_origins, new_quat], dim=-1)
     env.goal_viz.write_root_pose_to_sim(pose, env_ids=env_ids)
